@@ -14,12 +14,16 @@ def _ts(s: str | None) -> datetime | None:
 
 
 def claim_rows(positions: list[dict], events: dict[str, dict], now: datetime) -> list[dict]:
-    """One row per past, claimable shift: needs_claim / locked / the site's claim status."""
+    """One row per claimable shift: needs_claim / locked / the site's claim status.
+
+    Like the Staff App (Position.isFuture compares dates at midnight), only shifts on a later DAY are
+    unclaimable; a shift later today is claimable and flagged later_today."""
     rows = []
+    local = now.astimezone(PHOENIX)
     for p in positions:
         e = events.get(str(p.get("events_id")))
         start = _ts(p.get("start_time"))
-        if (not e or not start or start.replace(tzinfo=PHOENIX) > now.astimezone(PHOENIX)
+        if (not e or not start or start.date() > local.date()
                 or p.get("allow_claims") == "f" or "CANCEL" in (e.get("events_statuses_definition") or "")):
             continue
         c = p.get("primary_claim") or None
@@ -27,7 +31,8 @@ def claim_rows(positions: list[dict], events: dict[str, dict], now: datetime) ->
             "locked" if e.get("claims_locked") == "t" else "needs_claim")
         rows.append({"events_id": str(e["id"]), "venue_name": e.get("venue_name") or "", "city": e.get("city"),
                      "start_ts": p["start_time"], "scheduled": f"{p['start_time'][11:16]}-{(p.get('end_time') or '')[11:16]}",
-                     "claim_status": status, "hours": c and c.get("units"), "amount": c and c.get("amount"),
+                     "claim_status": status, "later_today": start.replace(tzinfo=PHOENIX) > local,
+                     "hours": c and c.get("units"), "amount": c and c.get("amount"),
                      "claimed_times": c and f"{(c.get('claim_start_time') or '')[:5]}-{(c.get('claim_end_time') or '')[:5]}"})
     return rows
 

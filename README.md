@@ -16,7 +16,7 @@ It is an [MCP](https://modelcontextprotocol.io) server: a small program that run
 | Receipts | Reads the uploaded receipt and fills in the spend and tip, checking that the totals add up. |
 | Save a draft | Saves the recap as a draft you can see and edit in the Staff App. If you edited it there, your edits win. |
 | Submit a recap | Finishes the recap, like the Finish button. Needs everything required filled in and your explicit yes. |
-| Pay claims | Shows which shifts still need a claim and files the claim (scheduled times unless you say otherwise), after your yes. |
+| Pay claims | Shows which shifts still need a claim and files the claim (scheduled times unless you say otherwise), after your yes. Like the Staff App, today's shifts can be claimed even before they start; shifts on later days can't. |
 
 ## How it works
 

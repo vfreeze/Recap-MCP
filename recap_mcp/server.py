@@ -344,6 +344,9 @@ def submit_claim(events_id: str, actual_start: str | None = None, actual_end: st
                "hours": p["actual_hours"], "scheduled": row["scheduled"]}
     if (p["actual_start"], p["actual_end"]) != (pos["start_time"], pos.get("end_time")):
         preview["warning"] = ("Times differ from the schedule. " + (ctype.get("description") or "")).strip()
+    if row["later_today"]:
+        preview["warning"] = ("This shift hasn't started yet: only claim it if you're sure you'll work these times. "
+                              + preview.get("warning", "")).strip()
     if not confirm:
         return {"preview": preview, "submitted": False,
                 "tell_user": "Read this back and get an explicit yes, then call again with confirm=true."}
@@ -368,8 +371,9 @@ DESCRIPTIONS = {
     submit_recap: "Finish (final-submit) a recap, like the Finish button in the Staff App. Only when the user asks. "
                   "Refuses while required items are missing. First call WITHOUT confirm: read the preview summary to "
                   "the user and only call again with confirm=true after they explicitly say yes. Never confirm on your own.",
-    check_claims: "List past shifts and their pay-claim status (needs_claim, Pending, Declined; include_all adds "
-                  "Approved and locked). Optionally filter by bar name/date/time.",
+    check_claims: "List claimable shifts (past, and today's including later today; later_today=true marks ones not "
+                  "started yet) and their pay-claim status (needs_claim, Pending, Declined; include_all adds Approved "
+                  "and locked). Shifts on later days can't be claimed yet. Optionally filter by bar name/date/time.",
     submit_claim: "File the pay (time) claim for a shift. Times default to the scheduled times; pass actual_start/"
                   "actual_end only if the user says they differ. First call WITHOUT confirm: read the preview to the "
                   "user and only call again with confirm=true after they explicitly say yes. Never confirm on your own.",

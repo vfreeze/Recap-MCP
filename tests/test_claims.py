@@ -30,6 +30,13 @@ def test_claim_rows_statuses():
                        pos(events_id="404")], ev, NOW)
     assert [(r["events_id"], r["claim_status"]) for r in rows] == [("97721", "needs_claim"), ("2", "locked"), ("3", "Pending")]
     assert rows[2]["claimed_times"] == "20:00-22:30" and rows[0]["scheduled"] == "20:00-22:30"
+    assert not any(r["later_today"] for r in rows)
+
+
+def test_later_today_is_claimable_but_tomorrow_is_not():
+    rows = claim_rows([pos(start_time="2026-11-22 20:00:00", end_time="2026-11-22 23:00:00"),  # NOW is 12:00 that day
+                       pos(events_id="3", start_time="2026-11-23 00:30:00")], {"97721": EVENT, "3": {**EVENT, "id": "3"}}, NOW)
+    assert [(r["events_id"], r["claim_status"], r["later_today"]) for r in rows] == [("97721", "needs_claim", True)]
 
 
 def test_primary_types_filters_category_and_position():
@@ -96,6 +103,12 @@ def test_submit_claim_warns_on_off_schedule_times_and_refuses_existing(fake):
     assert "must match" in r["preview"]["warning"]
     site = fake([pos(primary_claim={"claim_statuses_name": "Approved"})])
     assert "Approved" in server.submit_claim("97721", confirm=True)["error"] and site.posted == []
+
+
+def test_submit_claim_later_today_warns_in_preview(fake):
+    site = fake([pos(start_time="2026-11-22 20:00:00", end_time="2026-11-22 22:30:00")])
+    r = server.submit_claim("97721")
+    assert "hasn't started" in r["preview"]["warning"] and site.posted == []
 
 
 def test_check_claims_hides_approved_by_default(fake):
