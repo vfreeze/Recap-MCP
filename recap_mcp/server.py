@@ -102,6 +102,9 @@ def _refresh(force: bool = False) -> None:
             status = "submitted"
         elif needs_recap(pos, {**e, "id": eid}, submitted, _now()):
             status = "draft_saved" if eid in drafted else "needs_recap"
+        elif e["start_timestamp"] > _now().strftime("%Y-%m-%d %H:%M:%S") and \
+                "CANCEL" not in (e.get("events_statuses_definition") or ""):
+            status = "upcoming"
         else:
             continue
         seen.add(eid)
@@ -110,25 +113,45 @@ def _refresh(force: bool = False) -> None:
                      "start_ts": e["start_timestamp"], "end_ts": e.get("end_timestamp"), "brand": brand_of(e),
                      "recap_def_id": str(e.get("events_recaps_id")), "recap_def_name": e.get("events_recaps_name"),
                      "site_status": status, "refreshed_at": now.isoformat()})
-    for old in st.events():  # no longer pending on the site (locked, cancelled...)
-        if old["events_id"] not in seen:
+    for old in st.events(only_pending=False):  # no longer listed on the site (locked, cancelled...)
+        if old["events_id"] not in seen and old["site_status"] != "done":
             rows.append({**old, "site_status": "done"})
     st.upsert_events(rows)
     st.meta_set("last_refresh", str(now.timestamp()))
 
 
+TODO_RECAP, TODO_CLAIM = {"needs_recap", "draft_saved"}, {"needs_claim", "Declined"}
+
+
 @_safe
 def find_recaps(bar_name: str | None = None, date: str | None = None, time: str | None = None,
-                include_done: bool = False) -> dict:
+                show: str = "todo") -> dict:
+    """One list of your shifts with recap AND pay-claim status. show: todo | upcoming | all."""
     _refresh()
-    rows = Deps.store.events(only_pending=False)
-    ok = {"needs_recap", "draft_saved"} | ({"submitted"} if include_done else set())
-    hits = match_events([r for r in rows if r["site_status"] in ok], bar_name, date, time)
-    out = [{"events_id": r["events_id"], "bar": r["venue_name"], "city": r["city"], "date": r["start_ts"][:10],
-            "start_time": r["start_ts"][11:16], "brand": r["brand"],
-            "recap_type": TYPES.get(r["recap_def_id"], "Recap"), "status": r["site_status"]} for r in hits]
-    res: dict = {"shifts": out}
-    if len(out) > 1:
+    now = _now()
+    claims = {r["events_id"]: r for r in claim_rows(Deps.site.positions(),
+                                                    {str(e["id"]): e for e in Deps.site.events()}, now)}
+    recaps = {r["events_id"]: r for r in Deps.store.events(only_pending=False) if r["site_status"] != "done"}
+    rows = []
+    for eid in recaps.keys() | claims.keys():
+        r, c = recaps.get(eid), claims.get(eid)
+        base = r or c
+        upcoming = base["start_ts"] > now.strftime("%Y-%m-%d %H:%M:%S")
+        row = {"events_id": eid, "venue_name": base["venue_name"], "city": base.get("city"), "start_ts": base["start_ts"],
+               "brand": r and r["brand"], "recap_type": TYPES.get(r["recap_def_id"], "Recap") if r else None,
+               "recap": r["site_status"] if r else "none",
+               "claim": c["claim_status"] if c else ("not_yet" if upcoming else "not_claimable")}
+        if c:
+            row |= {k: c[k] for k in ("scheduled", "later_today", "hours", "amount", "claimed_times") if c.get(k)}
+        keep = {"todo": row["recap"] in TODO_RECAP or row["claim"] in TODO_CLAIM,
+                "upcoming": upcoming, "all": True}.get(show, True)
+        if keep:
+            rows.append(row)
+    out = [{"events_id": r.pop("events_id"), "bar": r.pop("venue_name"), "date": r["start_ts"][:10],
+            "start_time": r.pop("start_ts")[11:16], **r} for r in match_events(rows, bar_name, date, time)]
+    res: dict = {"shifts": out, "needs_recap": sum(r["recap"] in TODO_RECAP for r in out),
+                 "needs_claim": sum(r["claim"] == "needs_claim" for r in out)}
+    if len(out) > 1 and (bar_name or date or time):
         res["ask_user"] = "Several shifts match — ask which one (date/time/city)."
     return res
 
@@ -300,28 +323,16 @@ def submit_recap(events_id: str, confirm: bool = False) -> dict:
 
 
 @_safe
-def check_claims(bar_name: str | None = None, date: str | None = None, time: str | None = None,
-                 include_all: bool = False) -> dict:
-    events = {str(e["id"]): e for e in Deps.site.events()}
-    rows = claim_rows(Deps.site.positions(), events, _now())
-    if not include_all:
-        rows = [r for r in rows if r["claim_status"] not in ("Approved", "locked")]
-    hits = match_events(rows, bar_name, date, time)
-    out = [{k: v for k, v in r.items() if k != "start_ts"} | {"date": r["start_ts"][:10]} for r in hits]
-    return {"shifts": out, "needs_claim": sum(r["claim_status"] == "needs_claim" for r in out)}
-
-
-@_safe
 def submit_claim(events_id: str, actual_start: str | None = None, actual_end: str | None = None,
                  claim_type: str | None = None, confirm: bool = False) -> dict:
     site = Deps.site
     pos = next((p for p in site.positions() if str(p.get("events_id")) == str(events_id)), None)
     event = next((e for e in site.events() if str(e["id"]) == str(events_id)), None)
     if not pos or not event:
-        return {"error": "No shift of yours with that events_id; call check_claims first."}
+        return {"error": "No shift of yours with that events_id; call find_recaps first."}
     row = (claim_rows([pos], {str(event["id"]): event}, _now()) or [None])[0]
     if not row:
-        return {"error": "This shift can't be claimed (it hasn't started, was cancelled, or claims are off)."}
+        return {"error": "This shift can't be claimed (it's on a later day, was cancelled, or claims are off)."}
     if row["claim_status"] != "needs_claim":
         return {"error": f"Not claimable here: claim status is {row['claim_status']}. Edit it in the Staff App."}
     types = primary_types(event, pos)
@@ -358,8 +369,12 @@ def submit_claim(events_id: str, actual_start: str | None = None, actual_end: st
 
 
 DESCRIPTIONS = {
-    find_recaps: "List shifts needing a recap (optionally by bar name/date/time). If several match, ask the user "
-                 "which one (date/time/city) before continuing. Use events_id in the other tools.",
+    find_recaps: "The one list of the user's shifts, each with its recap status (needs_recap, draft_saved, submitted, "
+                 "upcoming, none) and pay-claim status (needs_claim, Pending, Declined, Approved, locked, not_yet = a "
+                 "later day). show: todo (default: a recap or claim still to do, incl. shifts later today) | upcoming "
+                 "(not started yet) | all (past, current and future). Use for any 'what recaps/claims do I have/need' "
+                 "question. Optionally filter by bar name/date/time; if several match, ask which one. Use events_id "
+                 "in the other tools.",
     get_recap_fields: "Show the recap questions with current values and what is missing. only: all|missing|uploads.",
     fill_recap_fields: "Save answers keyed by field id. Only fill what the user actually said; put estimated "
                        "numbers in `estimated` and tell the user they are estimates. Never invent feedback text. "
@@ -371,9 +386,6 @@ DESCRIPTIONS = {
     submit_recap: "Finish (final-submit) a recap, like the Finish button in the Staff App. Only when the user asks. "
                   "Refuses while required items are missing. First call WITHOUT confirm: read the preview summary to "
                   "the user and only call again with confirm=true after they explicitly say yes. Never confirm on your own.",
-    check_claims: "List claimable shifts (past, and today's including later today; later_today=true marks ones not "
-                  "started yet) and their pay-claim status (needs_claim, Pending, Declined; include_all adds Approved "
-                  "and locked). Shifts on later days can't be claimed yet. Optionally filter by bar name/date/time.",
     submit_claim: "File the pay (time) claim for a shift. Times default to the scheduled times; pass actual_start/"
                   "actual_end only if the user says they differ. First call WITHOUT confirm: read the preview to the "
                   "user and only call again with confirm=true after they explicitly say yes. Never confirm on your own.",

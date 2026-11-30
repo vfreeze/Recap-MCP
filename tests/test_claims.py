@@ -110,9 +110,3 @@ def test_submit_claim_later_today_warns_in_preview(fake):
     r = server.submit_claim("97721")
     assert "hasn't started" in r["preview"]["warning"] and site.posted == []
 
-
-def test_check_claims_hides_approved_by_default(fake):
-    fake([pos(), pos(events_id="97721", id="2", primary_claim={"claim_statuses_name": "Approved"})])
-    r = server.check_claims()
-    assert [s["claim_status"] for s in r["shifts"]] == ["needs_claim"] and r["needs_claim"] == 1
-    assert len(server.check_claims(include_all=True)["shifts"]) == 2

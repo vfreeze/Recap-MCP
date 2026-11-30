@@ -10,7 +10,7 @@ It is an [MCP](https://modelcontextprotocol.io) server: a small program that run
 
 | Ask for | What happens |
 |---|---|
-| Find recaps | Lists the shifts that still need a recap, including ones with a saved draft. |
+| Find recaps | One list of your shifts with both recap and pay-claim status: what's still to do (default), what's coming up, or everything past, current and future. |
 | Fill a recap | Matches what you say to the recap's questions, marks numbers you hedged on ("about 80") as estimates, and tells you what's still missing. |
 | Photos | Gives you a 60-minute upload link for setup, receipt, feature sign and crowd photos. |
 | Receipts | Reads the uploaded receipt and fills in the spend and tip, checking that the totals add up. |

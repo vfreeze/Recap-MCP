@@ -297,6 +297,23 @@ def test_find_recaps_lists_pending_and_disambiguates():
     assert [x["events_id"] for x in srv.find_recaps()["shifts"]] == ["2"]
 
 
+def test_find_recaps_one_list_for_recaps_claims_and_upcoming(monkeypatch):
+    monkeypatch.setattr(srv, "_now", lambda: datetime(2026, 11, 22, 12, 0, tzinfo=PHOENIX))
+    store, fs = mkt(shifts=(("1", "Red Zone", "2026-11-10 18:00:00"), ("2", "Fletchers", "2026-11-12 20:00:00"),
+                            ("3", "Caramba", "2026-11-22 19:00:00"), ("4", "Circle K", "2026-11-25 20:00:00")))
+    for p, e in zip(fs.pos, fs.evs):
+        p.update(start_time=e["start_timestamp"], end_time=e["start_timestamp"][:11] + "23:00:00")
+    fs.pos[1]["primary_claim"] = {"claim_statuses_name": "Approved"}
+    fs.subs.append({"events_id": "2"})
+    st = {s["events_id"]: (s["recap"], s["claim"]) for s in srv.find_recaps(show="all")["shifts"]}
+    assert st == {"1": ("needs_recap", "needs_claim"), "2": ("submitted", "Approved"),
+                  "3": ("upcoming", "needs_claim"), "4": ("upcoming", "not_yet")}
+    todo = srv.find_recaps()
+    assert [s["events_id"] for s in todo["shifts"]] == ["3", "1"] and todo["needs_claim"] == 2
+    assert todo["shifts"][0]["later_today"] is True and "ask_user" not in todo
+    assert {s["events_id"] for s in srv.find_recaps(show="upcoming")["shifts"]} == {"3", "4"}
+
+
 def test_fill_reports_rejected_and_missing():
     mkt(); srv.find_recaps()
     r = srv.fill_recap_fields("1", {ATT: "forty", ENG: "12"}, estimated=[ENG])
